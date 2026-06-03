@@ -1,0 +1,65 @@
+#!/bin/bash
+
+# ----------------------------------------------------------------------
+# Script Name: Rollback_Q35_Machine_Types.sh
+# Description: Scans Unraid VM XMLs and changes q35-8.0 back to q35-6.0
+# ----------------------------------------------------------------------
+
+# SET TO "false" TO ACTUALLY APPLY THE CHANGES
+DRY_RUN=true
+
+VM_DIR="/etc/libvirt/qemu"
+
+echo "======================================================================="
+echo " Starting VM Machine Type Rollback Scan"
+if [ "$DRY_RUN" = true ]; then
+    echo " MODE: DRY RUN (No changes will be saved)"
+else
+    echo " MODE: LIVE UPDATE (Changes will be applied permanently)"
+fi
+echo "======================================================================="
+
+# Check if the VM directory exists
+if [ ! -d "$VM_DIR" ]; then
+    echo "Error: VM configuration directory $VM_DIR not found."
+    exit 1
+fi
+
+# Loop through all VM XML files
+for xml_file in "$VM_DIR"/*.xml; do
+    # Ensure files exist to prevent errors if directory is empty
+    [ -e "$xml_file" ] || continue
+    
+    vm_name=$(basename "$xml_file" .xml)
+    
+    # Check if the file contains the q35-8.0 machine type
+    if grep -q "machine='pc-q35-8.0'" "$xml_file"; then
+        echo "Found machine type (q35-8.0) in VM: $vm_name"
+        
+        if [ "$DRY_RUN" = true ]; then
+            echo "  [Dry-Run] Would roll back $vm_name to pc-q35-6.0"
+        else
+            echo "  Rolling back $vm_name to pc-q35-6.0..."
+            
+            # Create a backup just in case
+            cp "$xml_file" "${xml_file}.bak"
+            
+            # Perform the string replacement (8.0 -> 6.0)
+            sed -i "s/machine='pc-q35-8.0'/machine='pc-q35-6.0'/g" "$xml_file"
+            
+            # Tell Libvirt to reload the modified XML
+            virsh define "$xml_file" > /dev/null
+            
+            if [ $? -eq 0 ]; then
+                echo "  Success: $vm_name rolled back and reloaded."
+                rm "${xml_file}.bak" # Remove backup on success
+            else
+                echo "  ERROR: Failed to reload $vm_name configuration. Restoring backup."
+                mv "${xml_file}.bak" "$xml_file"
+            fi
+        fi
+        echo "-----------------------------------------------------------------------"
+    fi
+done
+
+echo "Scan complete."
